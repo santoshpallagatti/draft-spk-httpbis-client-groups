@@ -308,9 +308,10 @@ R2:
   other clients on the same connection ({{frame}}).
 
 R3:
-: The origin does not learn the identity of any client, and cannot use
-  the client-group identifier to follow a client across connections
-  ({{field}}, {{privacy}}).
+: The origin does not learn the identity of any client, cannot use
+  the client-group identifier to follow a client group across origins,
+  and can link a client group's requests by identifier only within its
+  identifier lifetime ({{field}}, {{privacy}}).
 
 R4:
 : The mechanism works for every combination of HTTP/2 and HTTP/3 between
@@ -336,16 +337,40 @@ Shared connection:
 : An HTTP/2 or HTTP/3 connection from an intermediary to an origin that
   may carry requests for more than one client group at the same time.
 
+Client:
+: An entity, such as an end user, device, or application, on whose
+  behalf requests are sent to the intermediary and that the
+  intermediary can distinguish from other such entities. The origin
+  does not learn which entities the intermediary distinguishes.
+
 Client group:
-: The requests that an intermediary attributes to one of its clients.
-  What a client group corresponds to (a client connection, an
-  authenticated user, or something else) is up to the intermediary, but
-  it has to stay the same for as long as that client uses a shared
-  connection.
+: One or more clients whose requests the intermediary treats as one
+  unit when an origin acts on it. If an origin blocks or limits a
+  client group, every request from that group to that origin is
+  affected and no request outside it is affected by that action. A
+  client group is defined by the intermediary's policy and exists
+  independently of any connection. The intermediary never reveals
+  the group's defining attributes to the origin.
 
 Client-group identifier:
-: The integer the intermediary uses for a client group on one shared
-  connection, carried in the Client-Group header field.
+: A random integer carried in the Client-Group header field that
+  represents a client group toward one origin ({{Section 4.3.1 of HTTP}}). The intermediary uses the same identifier for a client
+  group on every request carrying the field to that origin, across
+  all connections, until the identifier lifetime ends. It uses an
+  unrelated identifier for each origin. The identifier is scoped to
+  the origin, not to a connection or an origin key ({{origin-key}}).
+  Requests from the same client group to the same origin over
+  different HTTP versions (HTTP/2 and HTTP/3) or TLS configurations
+  carry the same identifier during its lifetime.
+
+Identifier lifetime:
+: The maximum duration for which the intermediary uses one
+  client-group identifier for a client group toward an origin,
+  counted from the first request that carries that identifier to that
+  origin. When it ends, the intermediary stops sending that
+  identifier and generates a new random one for subsequent requests
+  to that origin. The lifetime bounds how long the origin can link a
+  client group's requests by identifier ({{field}}).
 
 Origin key:
 : The set of properties that decides which upstream connections a
@@ -482,25 +507,46 @@ Client-Group: 48213
 {: #fig-field title="Request Carrying a Client-Group Field"}
 
 The field is sent once per request, in the request's header section. It
-is not sent in trailers. Each request travels on its own stream, so a
-client with several requests in progress has the same Client-Group value
-on each of those streams, and requests from different clients are on
-different streams with different values.
+is not sent in trailers. Requests from one client group to an origin
+carry the same value, whichever stream or connection they travel on,
+and requests from different client groups to that origin carry
+different values.
 
 Identifiers MUST be chosen at random from the full range. They MUST NOT
 come from a counter or be derived from anything that identifies the
-client, such as its credentials or network address. A counter would tell
-the origin how many clients the intermediary has and the order in which
-they arrived.
+client group, such as its credentials or network address. A counter would tell the origin how many client groups the intermediary has and the order in which
+they arrived. The intermediary MUST choose
+identifiers for each origin independently, so that two origins cannot
+compare identifiers to follow a client group from one to the other.
 
-An identifier MUST be unique among the client groups that have requests
-in progress on the connection, and MUST be the same for every request of
-a given client group on that connection. The same client group SHOULD get
-an unrelated identifier on each connection, so that the origin cannot use
-it to follow a client from one connection to another. An identifier MAY
-be reused for another client group once the previous group has no
-requests in progress and the intermediary has released it. An identifier
-has meaning only on the connection where it was sent.
+An identifier MUST differ from every other identifier in use toward the
+same origin. If a randomly chosen value is already in use, the
+intermediary MUST choose another.
+
+The intermediary MUST use the same identifier for a client group on
+every request to an origin that carries the field, on every connection,
+until the identifier lifetime ends. A different connection, HTTP
+version or TLS configuration is not a reason to use a different
+identifier. This is what lets the origin see misbehavior that is spread
+across connections.
+
+The intermediary MUST apply an identifier lifetime to every identifier.
+The lifetime SHOULD be no more than one hour; a shorter one limits
+linkability further ({{privacy}}). When it ends, the intermediary
+retires the identifier and chooses a new one, unrelated to the old. Requests
+already sent keep the retired identifier. Rotation does not end or
+weaken any BLOCK or LIMIT in force for the client group, because those
+apply to the client group and not to the identifier ({{actions}}).
+
+An identifier is in use from the first request that carries it until
+its lifetime has ended and after that, until no request sent with it
+is in progress and no BLOCK or LIMIT received for it is in force. While
+an identifier is in use, a GROUP_CONTROL frame that names it applies to
+the client group it was chosen for, even after the identifier has been
+retired, so that the origin can still clear or replace a restriction it
+set. An identifier that is not in use is not assigned to any client
+group. A GROUP_CONTROL frame naming it is ignored ({{actions}}) and the
+value MAY be chosen again.
 
 The intermediary MUST remove any Client-Group field from requests it
 receives from clients. Otherwise a client could pick, or impersonate,
@@ -611,37 +657,38 @@ The Action field holds one of the values in {{tab-actions}}.
 
 | Code | Action | Value | Effect |
 |:-----|:-------|:------|:-------|
-| 0x00 | GOAWAY | 0 or 1 | Stop sending this group on this connection |
-| 0x01 | BLOCK | seconds (1-86400) | Stop sending this client to this origin key for a time |
-| 0x02 | LIMIT | streams (1 or more) | Cap this client's concurrent requests to this origin key |
+| 0x00 | GOAWAY | 0 or 1 | Stop sending this client group on this connection |
+| 0x01 | BLOCK | seconds (1-86400) | Stop sending this client group to this origin for a time |
+| 0x02 | LIMIT | streams (1 or more) | Cap this client group's concurrent requests to this origin |
 | 0x03 | CLEAR | ignored | Lift a BLOCK or end a LIMIT |
 {: #tab-actions title="GROUP_CONTROL Actions"}
 
 GOAWAY applies to the connection the frame arrived on. BLOCK and LIMIT
-apply to the client behind the group on every connection the
-intermediary has with the same origin key ({{origin-key}}); otherwise a
-blocked client could simply be moved to another connection.
+apply to the client group on every connection the
+intermediary has with the same origin. Otherwise a
+blocked client group could simply be moved to another connection.
 
 The intermediary MUST ignore a GROUP_CONTROL frame with an Action it
-does not recognize, and one that names a client-group identifier not in
-use on the connection. New actions can be added through the registry in
+does not recognize, and one that names a client-group identifier that is not in use toward
+the origin of the connection.
+New actions can be added through the registry in
 {{iana-actions}}.
 
 ### GOAWAY
 
-GOAWAY moves one client off the connection. On receiving it, the
-intermediary stops sending requests for that group on the connection and
-sends the client's later requests on another suitable connection. If
+GOAWAY moves one client group off the connection. On receiving it, the
+intermediary stops sending requests for that client group on the connection and
+sends the client group's later requests on another suitable connection. If
 Value is 1, that other connection must carry no other client group: the
-origin is asking for the client to be given a connection of its own, for
-example because it keeps per-connection state for that client.
+origin is asking for the client group to be given a connection of its own, for
+example because it keeps per-connection state for that client group.
 
 More precisely, the intermediary MUST NOT send any further request for
 the named group on the connection. Requests of the group already in
 progress are handled according to the acceptance boundary
-({{boundary}}). Later requests from the client SHOULD be sent on another
+({{boundary}}). Later requests from the client group SHOULD be sent on another
 suitable connection. If Value is 1, the intermediary MUST from then on
-send that client's requests for this origin key only on a connection that
+send that client group's requests for this origin only on a connection that
 carries no other client group.
 
 A Value other than 0 or 1 MUST be treated as 0. Other client groups on
@@ -651,7 +698,7 @@ group more than once, but the Boundary MUST NOT increase between frames.
 ### BLOCK
 
 On receiving BLOCK, the intermediary MUST NOT send requests from that
-client to any connection with the same origin key for Value seconds. In
+client group to any connection with the same origin for Value seconds. In
 the meantime it SHOULD answer those requests itself with a 429 (Too Many
 Requests) response {{RFC6585}} carrying a Retry-After field
 ({{Section 10.2.3 of HTTP}}).
@@ -659,17 +706,17 @@ Requests) response {{RFC6585}} carrying a Retry-After field
 BLOCK does not affect requests already in progress; {{in-progress}}
 describes how the origin stops those. A Value of 0 or above 86400 is
 invalid, and the intermediary MUST ignore a BLOCK frame carrying one. A
-new BLOCK for the same client replaces the previous one.
+new BLOCK for the same client group replaces the previous one.
 
 ### LIMIT
 
 On receiving LIMIT, the intermediary MUST NOT have more than Value
-requests from that client in progress across all connections with the
-same origin key. It can queue excess requests for a bounded time or
+requests from that client group in progress across all connections with the
+same origin. It can queue excess requests for a bounded time or
 refuse them, but MUST NOT buffer them without limit. A Value of 0 is
 invalid and the frame MUST be ignored. A LIMIT has no expiry: it lasts
-until CLEAR is received or the client no longer has requests to this
-origin key through the intermediary. A new LIMIT replaces the previous
+until CLEAR is received or the client group no longer has requests to this
+origin through the intermediary. A new LIMIT replaces the previous
 one.
 
 ### CLEAR
@@ -677,7 +724,7 @@ one.
 CLEAR lets the origin undo its own restrictions. It lifts a BLOCK before
 it expires, for example when the abuse has stopped, and it is the only
 way for the origin to end a LIMIT. On receiving CLEAR, the intermediary
-removes any BLOCK or LIMIT in force for the client and origin key. CLEAR
+removes any BLOCK or LIMIT in force for the client group and origin. CLEAR
 does not undo a GOAWAY.
 
 ## Acceptance Boundary {#boundary}
@@ -922,7 +969,7 @@ connection and the intermediary only accepts it from the origin.
 ## Misbehaving Origins
 
 An origin can only use GROUP_CONTROL against requests addressed to
-itself. BLOCK and LIMIT are tied to an origin key and MUST NOT be applied
+itself. BLOCK and LIMIT are tied to an origin and MUST NOT be applied
 to any other origin, and BLOCK is capped at 86400 seconds. An
 intermediary MAY apply its own limits to the actions it honors.
 
@@ -950,16 +997,19 @@ document behaves exactly as it would without it.
 
 # Privacy Considerations {#privacy}
 
-Client-group identifiers are random, local to one connection, and not
-derived from who the client is. The origin learns which requests on a
-connection come from the same client and how many groups are active, but
-not who the clients are, and it cannot recognize a client across
-connections by its identifier. That is less than Forwarded {{RFC7239}}
-already discloses.
+Client-group identifiers are random, chosen independently per origin,
+and not derived from any attribute that identifies a client. The origin
+learns which requests sent to it during an identifier lifetime come from
+the same client group, but not who the clients are, and cannot correlate
+a client group across different origins by its identifier.
 
-The origin can still correlate requests of one group within a connection.
-An intermediary that does not want this can make each client connection
-its own group.
+Because linkability within an origin is itself a privacy risk,
+intermediaries bound it with the identifier lifetime ({{field}}) and
+control granularity through group size. Grouping multiple clients under
+a single identifier makes it harder for an origin to link requests to
+any one individual, though any restriction then affects the entire group.
+Assigning each client its own identifier offers the narrowest isolation
+but the least privacy.
 
 # IANA Considerations
 
