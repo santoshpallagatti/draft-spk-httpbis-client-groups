@@ -1,6 +1,6 @@
 {
   "magic": "E!vIA5L86J2I",
-  "timestamp": "2026-12-06T06:25:07.416571+00:00",
+  "timestamp": "2026-12-08T10:13:48.816617+00:00",
   "repo": "santoshpallagatti/draft-spk-httpbis-client-groups",
   "labels": [
     {
@@ -55,5 +55,32 @@
     }
   ],
   "issues": [],
-  "pulls": []
+  "pulls": [
+    {
+      "number": 1,
+      "id": "PR_kwDOVZV4B88AAAABVCT4nQ",
+      "title": "Clarify client-group definition and add identifier lifetime",
+      "url": "https://github.com/santoshpallagatti/draft-spk-httpbis-client-groups/pull/1",
+      "state": "OPEN",
+      "author": "akh7177",
+      "authorAssociation": "NONE",
+      "assignees": [],
+      "labels": [],
+      "body": "This PR cleans up the terminology around clients vs client groups, as the definitions were a bit loose in the previous version and adds the client-group identifier lifetime and rotation details discussed on the mailing list.\n\nAnother change across several sections is scoping identifiers and GROUP_CONTROL actions to the **origin** rather than an **origin key** (or connection). Since an origin key includes transport properties like HTTP version (h2 vs. h3) and TLS configuration, scoping to it would give the same group different identifiers, or let it bypass a BLOCK/LIMIT simply by switching connections. Origin keys are still kept for connection pooling, while identifiers and restrictions now follow the origin across a bounded time window.\n\nAlso updated Privacy Considerations to note the withn origin linkability and group size trade offs.",
+      "createdAt": "2026-12-08T06:00:59Z",
+      "updatedAt": "2026-12-08T06:01:00Z",
+      "baseRepository": "santoshpallagatti/draft-spk-httpbis-client-groups",
+      "baseRefName": "main",
+      "baseRefOid": "243aee52c459f409d345c689f5c41dd603aef01e",
+      "headRepository": "akh7177/draft-spk-httpbis-client-groups",
+      "headRefName": "main",
+      "headRefOid": "88f2ec2f225c6502bf5021940777fe5316f1aa34",
+      "closedAt": null,
+      "mergedAt": null,
+      "mergedBy": null,
+      "mergeCommit": null,
+      "comments": [],
+      "reviews": []
+    }
+  ]
 }
